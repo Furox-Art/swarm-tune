@@ -1,4 +1,13 @@
 import argparse
+import torch
+from swarm_tune.trainer import SwarmTrainer, run_coordinator_round
+from swarm_tune.tunnel import ssh_tunnel
+
+
+def _demo_model_and_state() -> tuple[torch.nn.Module, dict[str, torch.Tensor]]:
+    model = torch.nn.Linear(64, 64)
+    base_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    return model, base_state
 
 
 def main() -> None:
@@ -8,19 +17,60 @@ def main() -> None:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    host_p = sub.add_parser("host", help="Start coordinator node.")
+    host_p = sub.add_parser("host", help="Start coordinator node and save merged model to Drive.")
+    host_p.add_argument("--bind", default="0.0.0.0")
     host_p.add_argument("--port", type=int, default=29500)
+    host_p.add_argument("--workers", type=int, default=1)
     host_p.add_argument("--drive-dir", default="/content/drive/MyDrive/swarm-tune")
+    host_p.add_argument("--filename", default=None)
 
-    join_p = sub.add_parser("join", help="Join a coordinator over SSH tunnel.")
-    join_p.add_argument("--tunnel", required=True, help="Tunnel host:port")
+    join_p = sub.add_parser("join", help="Train locally and send Top-K deltas to coordinator.")
+    join_p.add_argument("--host", default="127.0.0.1")
+    join_p.add_argument("--port", type=int, default=29500)
+    join_p.add_argument("--ssh-target", default=None, help="Optional user@host for SSH tunnel.")
     join_p.add_argument("--top-k", type=float, default=0.1)
+    join_p.add_argument("--steps", type=int, default=5)
+    join_p.add_argument("--max-minutes", type=float, default=None)
 
     args = parser.parse_args()
     if args.command == "host":
-        print(f"[swarm-tune] Host listening on port {args.port}, Drive output: {args.drive_dir}")
+        _, base_state = _demo_model_and_state()
+        print(f"[swarm-tune] Host listening on {args.bind}:{args.port} for {args.workers} worker(s)...")
+        out_path, _ = run_coordinator_round(
+            base_state=base_state,
+            host=args.bind,
+            port=args.port,
+            expected_workers=args.workers,
+            drive_dir=args.drive_dir,
+            filename=args.filename,
+        )
+        print(f"[swarm-tune] Merged checkpoint saved to: {out_path}")
     elif args.command == "join":
-        print(f"[swarm-tune] Joining {args.tunnel} with top-k={args.top_k}")
+        model, base_state = _demo_model_and_state()
+        opt = torch.optim.SGD(model.parameters(), lr=0.01)
+        max_sec = args.max_minutes * 60.0 if args.max_minutes is not None else None
+        trainer = SwarmTrainer(model, opt, top_k_ratio=args.top_k, max_runtime_seconds=max_sec)
+
+        def _step(m, o):
+            x = torch.randn(8, 64)
+            loss = (m(x) ** 2).mean()
+            o.zero_grad()
+            loss.backward()
+            o.step()
+            return loss.item()
+
+        def _run_and_send():
+            steps_done, losses = trainer.train_steps(_step, args.steps)
+            fut = trainer.send_deltas_async(base_state, args.host, args.port)
+            reply = fut.result(timeout=30)
+            trainer.close()
+            print(f"[swarm-tune] Completed {steps_done} steps (last_loss={losses[-1]:.4f}), reply={reply}")
+
+        if args.ssh_target:
+            with ssh_tunnel(args.ssh_target, local_port=args.port, remote_port=args.port):
+                _run_and_send()
+        else:
+            _run_and_send()
 
 
 if __name__ == "__main__":
