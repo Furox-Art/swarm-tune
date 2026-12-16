@@ -3,6 +3,7 @@ import time
 import torch
 from swarm_tune.compress import compress_delta, decompress_delta
 from swarm_tune.checkpoint import save_merged_to_drive
+from swarm_tune.merge import merge_state_dicts
 from swarm_tune.tunnel import send_payload, serve_round
 
 
@@ -10,14 +11,21 @@ def compute_compressed_deltas(
     base_state: dict[str, torch.Tensor],
     trained_state: dict[str, torch.Tensor],
     top_k_ratio: float = 0.1,
+    residuals: dict[str, torch.Tensor] | None = None,
 ) -> dict[str, dict]:
-    """Compute weight deltas and compress each tensor with Top-K + int8."""
+    """Compute weight deltas with optional error feedback and compress with Top-K + int8."""
     compressed: dict[str, dict] = {}
     for key, base_val in base_state.items():
         if not base_val.is_floating_point():
             continue
         delta = trained_state[key].detach().cpu().float() - base_val.detach().cpu().float()
-        compressed[key] = compress_delta(delta, top_k_ratio=top_k_ratio)
+        if residuals is not None and key in residuals:
+            delta = delta + residuals[key]
+        payload = compress_delta(delta, top_k_ratio=top_k_ratio)
+        compressed[key] = payload
+        if residuals is not None:
+            sent = decompress_delta(payload, device="cpu")
+            residuals[key] = delta - sent
     return compressed
 
 
@@ -37,7 +45,7 @@ def apply_compressed_deltas(
 
 
 class SwarmTrainer:
-    """Local trainer with graceful timeout stop, Top-K delta compression, and async send."""
+    """Local trainer with graceful timeout stop, Top-K error feedback, and async sync."""
 
     def __init__(
         self,
@@ -53,6 +61,7 @@ class SwarmTrainer:
         self.max_runtime_seconds = max_runtime_seconds
         self.stop_before_seconds = stop_before_seconds
         self.start_time = time.monotonic()
+        self.residuals: dict[str, torch.Tensor] = {}
         self._executor = ThreadPoolExecutor(max_workers=1)
 
     def should_stop(self) -> bool:
@@ -80,10 +89,27 @@ class SwarmTrainer:
         host: str,
         port: int,
     ) -> Future:
-        """Compress deltas and send to coordinator in a background thread."""
+        """Compress deltas (accumulating error-feedback residuals) and send in background."""
         trained_state = {k: v.detach().cpu().clone() for k, v in self.model.state_dict().items()}
-        compressed = compute_compressed_deltas(base_state, trained_state, self.top_k_ratio)
+        compressed = compute_compressed_deltas(
+            base_state, trained_state, self.top_k_ratio, residuals=self.residuals
+        )
         return self._executor.submit(send_payload, host, port, compressed)
+
+    def sync_round(
+        self,
+        base_state: dict[str, torch.Tensor],
+        host: str,
+        port: int,
+        timeout: float = 120.0,
+    ) -> dict[str, torch.Tensor]:
+        """Send compressed deltas, receive merged state_dict if provided, and load into model."""
+        reply = self.send_deltas_async(base_state, host, port).result(timeout=timeout)
+        if isinstance(reply, dict) and "merged_deltas" in reply:
+            merged_state = apply_compressed_deltas(base_state, reply["merged_deltas"])
+            self.model.load_state_dict(merged_state, strict=False)
+            return merged_state
+        return base_state
 
     def close(self) -> None:
         self._executor.shutdown(wait=True)
@@ -96,6 +122,7 @@ def run_coordinator_round(
     expected_workers: int = 1,
     drive_dir: str = "/content/drive/MyDrive/swarm-tune",
     filename: str | None = None,
+    top_k_ratio: float = 0.1,
 ):
     """Collect compressed deltas from workers, merge them, and save to Google Drive."""
     def _handle(compressed_deltas: dict[str, dict]):
@@ -103,5 +130,6 @@ def run_coordinator_round(
         return {"status": "ok"}, worker_state
 
     worker_states = serve_round(host, port, expected_workers, _handle)
+    merged_state = merge_state_dicts(worker_states)
     out_path = save_merged_to_drive(worker_states, drive_dir=drive_dir, filename=filename)
-    return out_path, worker_states
+    return out_path, merged_state

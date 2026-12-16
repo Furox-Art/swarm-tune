@@ -54,7 +54,7 @@ def test_end_to_end_coordinator_and_workers():
         result = {}
 
         def _host():
-            out_path, states = run_coordinator_round(
+            out_path, merged_state = run_coordinator_round(
                 base_state=base_state,
                 host="127.0.0.1",
                 port=port,
@@ -63,7 +63,7 @@ def test_end_to_end_coordinator_and_workers():
                 filename="swarm_merged.pt",
             )
             result["out_path"] = out_path
-            result["count"] = len(states)
+            result["keys"] = len(merged_state)
 
         t = threading.Thread(target=_host, daemon=True)
         t.start()
@@ -90,7 +90,7 @@ def test_end_to_end_coordinator_and_workers():
             trainer.close()
 
         t.join(timeout=10)
-        assert result["count"] == 2
+        assert result["keys"] == len(base_state)
         assert Path(result["out_path"]).exists()
 
 
@@ -111,3 +111,14 @@ def test_load_text_samples():
         p = Path(tmp) / "data.jsonl"
         p.write_text('{"text": "hello"}\n{"prompt": "world"}\n', encoding="utf-8")
         assert load_text_samples(str(p)) == ["hello", "world"]
+
+
+def test_error_feedback_residuals():
+    from swarm_tune.trainer import compute_compressed_deltas
+
+    base = {"w": torch.zeros(100)}
+    trained = {"w": torch.linspace(0.01, 1.0, 100)}
+    residuals = {}
+    compute_compressed_deltas(base, trained, top_k_ratio=0.1, residuals=residuals)
+    assert "w" in residuals
+    assert residuals["w"].abs().sum().item() > 0

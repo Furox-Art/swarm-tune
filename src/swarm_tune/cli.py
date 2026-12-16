@@ -46,6 +46,7 @@ def main() -> None:
     host_p.add_argument("--bind", default="0.0.0.0")
     host_p.add_argument("--port", type=int, default=29500)
     host_p.add_argument("--workers", type=int, default=1)
+    host_p.add_argument("--rounds", type=int, default=1)
     host_p.add_argument("--drive-dir", default="/content/drive/MyDrive/swarm-tune")
     host_p.add_argument("--filename", default=None)
 
@@ -57,6 +58,7 @@ def main() -> None:
     join_p.add_argument("--ssh-target", default=None, help="Optional user@host for SSH tunnel.")
     join_p.add_argument("--top-k", type=float, default=0.1)
     join_p.add_argument("--steps", type=int, default=5)
+    join_p.add_argument("--rounds", type=int, default=1)
     join_p.add_argument("--max-minutes", type=float, default=None)
 
     args = parser.parse_args()
@@ -64,16 +66,19 @@ def main() -> None:
 
     if args.command == "host":
         _, base_state = _load_model_and_state(args.model, device="cpu", for_training=False)
-        print(f"[swarm-tune] Host listening on {args.bind}:{args.port} for {args.workers} worker(s)...")
-        out_path, _ = run_coordinator_round(
-            base_state=base_state,
-            host=args.bind,
-            port=args.port,
-            expected_workers=args.workers,
-            drive_dir=args.drive_dir,
-            filename=args.filename,
-        )
-        print(f"[swarm-tune] Merged checkpoint saved to: {out_path}")
+        print(f"[swarm-tune] Host listening on {args.bind}:{args.port} for {args.workers} worker(s), {args.rounds} round(s)...")
+        out_path = None
+        for r in range(1, args.rounds + 1):
+            round_file = args.filename if args.rounds == 1 else f"round_{r}_{args.filename or 'merged.pt'}"
+            out_path, base_state = run_coordinator_round(
+                base_state=base_state,
+                host=args.bind,
+                port=args.port,
+                expected_workers=args.workers,
+                drive_dir=args.drive_dir,
+                filename=round_file,
+            )
+            print(f"[swarm-tune] Round {r}/{args.rounds} merged checkpoint saved to: {out_path}")
     elif args.command == "join":
         model, base_state = _load_model_and_state(args.model, device=device, for_training=True)
         opt = torch.optim.AdamW(model.parameters(), lr=1e-5) if args.model else torch.optim.SGD(model.parameters(), lr=0.01)
@@ -114,12 +119,18 @@ def main() -> None:
             return loss.item()
 
         def _run_and_send():
-            steps_done, losses = trainer.train_steps(_step, args.steps)
-            fut = trainer.send_deltas_async(base_state, args.host, args.port)
-            reply = fut.result(timeout=120)
+            nonlocal base_state
+            for r in range(1, args.rounds + 1):
+                if trainer.should_stop():
+                    print(f"[swarm-tune] Stopping gracefully before timeout at round {r}")
+                    break
+                steps_done, losses = trainer.train_steps(_step, args.steps)
+                fut = trainer.send_deltas_async(base_state, args.host, args.port)
+                reply = fut.result(timeout=120)
+                base_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                last_loss = f"{losses[-1]:.4f}" if losses else "n/a"
+                print(f"[swarm-tune] Round {r}/{args.rounds}: {steps_done} steps on {device} (last_loss={last_loss}), reply={reply}")
             trainer.close()
-            last_loss = f"{losses[-1]:.4f}" if losses else "n/a"
-            print(f"[swarm-tune] Completed {steps_done} steps on {device} (last_loss={last_loss}), reply={reply}")
 
         if args.ssh_target:
             with ssh_tunnel(args.ssh_target, local_port=args.port, remote_port=args.port):
