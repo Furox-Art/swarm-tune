@@ -102,3 +102,12 @@ def test_graceful_stop_before_timeout():
     done, _ = trainer.train_steps(lambda mod, o: 0.0, 5)
     trainer.close()
     assert done == 0
+
+
+def test_load_text_samples():
+    from swarm_tune.cli import load_text_samples
+
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "data.jsonl"
+        p.write_text('{"text": "hello"}\n{"prompt": "world"}\n', encoding="utf-8")
+        assert load_text_samples(str(p)) == ["hello", "world"]
