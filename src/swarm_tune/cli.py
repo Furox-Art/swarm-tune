@@ -9,8 +9,7 @@ def _load_model_and_state(model_name: str | None, device: str) -> tuple[torch.nn
         model = torch.nn.Linear(64, 64).to(device)
     else:
         from transformers import AutoModelForCausalLM
-        dtype = torch.float16 if device.startswith("cuda") else torch.float32
-        model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=dtype).to(device)
+        model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=torch.float16).to(device)
     base_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
     return model, base_state
 
