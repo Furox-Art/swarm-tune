@@ -68,7 +68,9 @@ def test_end_to_end_coordinator_and_workers():
         t = threading.Thread(target=_host, daemon=True)
         t.start()
 
-        for _ in range(2):
+        synced_states = []
+
+        def _worker():
             m = torch.nn.Linear(16, 16)
             m.load_state_dict(base_state)
             opt = torch.optim.SGD(m.parameters(), lr=0.05)
@@ -84,14 +86,21 @@ def test_end_to_end_coordinator_and_workers():
 
             done, _ = trainer.train_steps(_step, 3)
             assert done == 3
-            fut = trainer.send_deltas_async(base_state, "127.0.0.1", port)
-            reply = fut.result(timeout=10)
-            assert reply["status"] == "ok"
+            merged = trainer.sync_round(base_state, "127.0.0.1", port, timeout=10)
+            synced_states.append(merged)
             trainer.close()
+
+        workers = [threading.Thread(target=_worker) for _ in range(2)]
+        for w in workers:
+            w.start()
+        for w in workers:
+            w.join(timeout=10)
 
         t.join(timeout=10)
         assert result["keys"] == len(base_state)
         assert Path(result["out_path"]).exists()
+        assert len(synced_states) == 2
+        assert torch.allclose(synced_states[0]["weight"], synced_states[1]["weight"])
 
 
 def test_graceful_stop_before_timeout():

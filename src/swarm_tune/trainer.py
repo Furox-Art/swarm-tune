@@ -124,12 +124,20 @@ def run_coordinator_round(
     filename: str | None = None,
     top_k_ratio: float = 0.1,
 ):
-    """Collect compressed deltas from workers, merge them, and save to Google Drive."""
+    """Collect compressed deltas from all workers, merge them, save to Drive, and broadcast merged deltas back."""
+    merged_holder: dict[str, object] = {}
+
     def _handle(compressed_deltas: dict[str, dict]):
         worker_state = apply_compressed_deltas(base_state, compressed_deltas)
         return {"status": "ok"}, worker_state
 
-    worker_states = serve_round(host, port, expected_workers, _handle)
-    merged_state = merge_state_dicts(worker_states)
-    out_path = save_merged_to_drive(worker_states, drive_dir=drive_dir, filename=filename)
-    return out_path, merged_state
+    def _merge_and_reply(worker_states: list[dict[str, torch.Tensor]]):
+        merged_state = merge_state_dicts(worker_states)
+        out_path = save_merged_to_drive(worker_states, drive_dir=drive_dir, filename=filename)
+        merged_deltas = compute_compressed_deltas(base_state, merged_state, top_k_ratio=top_k_ratio)
+        merged_holder["merged_state"] = merged_state
+        merged_holder["out_path"] = out_path
+        return {"status": "ok", "merged_deltas": merged_deltas}
+
+    serve_round(host, port, expected_workers, _handle, merge_fn=_merge_and_reply)
+    return merged_holder["out_path"], merged_holder["merged_state"]

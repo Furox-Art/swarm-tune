@@ -53,22 +53,33 @@ def send_payload(host: str, port: int, payload: object, timeout: float = 30.0) -
             time.sleep(0.3)
 
 
-def serve_round(host: str, port: int, expected_workers: int, handler) -> list[object]:
-    """Listen for expected_workers connections, pass each payload to handler, and reply."""
-    results = []
+def serve_round(host: str, port: int, expected_workers: int, handler, merge_fn=None) -> list[object]:
+    """Collect expected_workers payloads, optionally run merge_fn to build a shared reply, then reply to all."""
+    items = []
+    conns = []
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind((host, port))
         srv.listen(max(1, expected_workers))
         for _ in range(expected_workers):
             conn, _ = srv.accept()
-            with conn:
-                raw = _recv_frame(conn)
-                payload = deserialize_payload(raw)
-                reply, item = handler(payload)
-                results.append(item)
+            raw = _recv_frame(conn)
+            payload = deserialize_payload(raw)
+            reply, item = handler(payload)
+            items.append(item)
+            if merge_fn is None:
                 _send_frame(conn, serialize_payload(reply))
-    return results
+                conn.close()
+            else:
+                conns.append(conn)
+
+    if merge_fn is not None:
+        shared_reply = merge_fn(items)
+        raw_reply = serialize_payload(shared_reply)
+        for conn in conns:
+            with conn:
+                _send_frame(conn, raw_reply)
+    return items
 
 
 @contextmanager

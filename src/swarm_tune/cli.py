@@ -125,11 +125,9 @@ def main() -> None:
                     print(f"[swarm-tune] Stopping gracefully before timeout at round {r}")
                     break
                 steps_done, losses = trainer.train_steps(_step, args.steps)
-                fut = trainer.send_deltas_async(base_state, args.host, args.port)
-                reply = fut.result(timeout=120)
-                base_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                base_state = trainer.sync_round(base_state, args.host, args.port, timeout=120)
                 last_loss = f"{losses[-1]:.4f}" if losses else "n/a"
-                print(f"[swarm-tune] Round {r}/{args.rounds}: {steps_done} steps on {device} (last_loss={last_loss}), reply={reply}")
+                print(f"[swarm-tune] Round {r}/{args.rounds}: {steps_done} steps on {device} (last_loss={last_loss}), synced with host")
             trainer.close()
 
         if args.ssh_target:
