@@ -2,6 +2,7 @@ import io
 import socket
 import struct
 import subprocess
+import time
 from contextlib import contextmanager
 import torch
 
@@ -39,10 +40,17 @@ def deserialize_payload(data: bytes) -> object:
 def send_payload(host: str, port: int, payload: object, timeout: float = 30.0) -> object:
     """Connect to coordinator over TCP (or SSH-forwarded localhost) and exchange payload."""
     raw = serialize_payload(payload)
-    with socket.create_connection((host, port), timeout=timeout) as sock:
-        _send_frame(sock, raw)
-        ack = _recv_frame(sock)
-        return deserialize_payload(ack)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with socket.create_connection((host, port), timeout=timeout) as sock:
+                _send_frame(sock, raw)
+                ack = _recv_frame(sock)
+                return deserialize_payload(ack)
+        except ConnectionRefusedError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.3)
 
 
 def serve_round(host: str, port: int, expected_workers: int, handler) -> list[object]:
