@@ -13,6 +13,11 @@ dependencies = [
     "torch>=2.0.0",
 ]
 
+[project.optional-dependencies]
+hf = ["transformers>=4.40.0"]
+vram = ["vram-stream>=0.4.1"]
+dev = ["pytest>=8.0.0"]
+
 [project.scripts]
 swarm-tune = "swarm_tune.cli:main"
 

@@ -20,6 +20,17 @@ def compress_delta(delta: torch.Tensor, top_k_ratio: float = 0.1) -> dict:
     }
 
 
+def compression_stats(base_state: dict[str, torch.Tensor], compressed: dict[str, dict]) -> tuple[int, int, float]:
+    """Return (raw_bytes, compressed_bytes, ratio) for telemetry."""
+    raw_bytes = sum(v.numel() * 4 for v in base_state.values() if v.is_floating_point())
+    comp_bytes = sum(
+        p["indices"].numel() * 4 + p["values"].numel() * 1
+        for p in compressed.values()
+    )
+    ratio = raw_bytes / max(1, comp_bytes)
+    return raw_bytes, comp_bytes, ratio
+
+
 def decompress_delta(payload: dict, device: str = "cpu") -> torch.Tensor:
     """Reconstruct sparse quantized delta tensor."""
     numel = 1

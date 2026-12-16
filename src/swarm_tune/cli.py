@@ -2,6 +2,7 @@ import argparse
 import json
 from pathlib import Path
 import torch
+from swarm_tune.checkpoint import load_checkpoint
 from swarm_tune.trainer import SwarmTrainer, run_coordinator_round
 from swarm_tune.tunnel import ssh_tunnel
 
@@ -49,6 +50,7 @@ def main() -> None:
     host_p.add_argument("--rounds", type=int, default=1)
     host_p.add_argument("--drive-dir", default="/content/drive/MyDrive/swarm-tune")
     host_p.add_argument("--filename", default=None)
+    host_p.add_argument("--resume", default=None, help="Optional checkpoint .pt path to resume from.")
 
     join_p = sub.add_parser("join", help="Train locally and send Top-K deltas to coordinator.")
     join_p.add_argument("--model", default=None, help="Optional Hugging Face model ID.")
@@ -66,6 +68,9 @@ def main() -> None:
 
     if args.command == "host":
         _, base_state = _load_model_and_state(args.model, device="cpu", for_training=False)
+        if args.resume:
+            base_state = load_checkpoint(args.resume)
+            print(f"[swarm-tune] Resumed host weights from {args.resume}")
         print(f"[swarm-tune] Host listening on {args.bind}:{args.port} for {args.workers} worker(s), {args.rounds} round(s)...")
         out_path = None
         for r in range(1, args.rounds + 1):

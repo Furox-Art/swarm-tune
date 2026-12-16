@@ -1,6 +1,6 @@
 from swarm_tune.compress import compress_delta, decompress_delta
 from swarm_tune.merge import merge_state_dicts
-from swarm_tune.checkpoint import save_merged_to_drive
+from swarm_tune.checkpoint import load_checkpoint, save_merged_to_drive
 from swarm_tune.trainer import (
     SwarmTrainer,
     apply_compressed_deltas,
@@ -14,6 +14,7 @@ __all__ = [
     "decompress_delta",
     "merge_state_dicts",
     "save_merged_to_drive",
+    "load_checkpoint",
     "SwarmTrainer",
     "compute_compressed_deltas",
     "apply_compressed_deltas",

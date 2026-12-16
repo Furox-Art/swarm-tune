@@ -18,3 +18,8 @@ def save_merged_to_drive(
     out_path = out_dir / filename
     torch.save(merged, out_path)
     return out_path
+
+
+def load_checkpoint(path: str | Path) -> dict[str, torch.Tensor]:
+    """Load a saved merged state_dict from disk/Drive."""
+    return torch.load(Path(path), map_location="cpu", weights_only=True)

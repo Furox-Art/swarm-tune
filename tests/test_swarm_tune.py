@@ -131,3 +131,20 @@ def test_error_feedback_residuals():
     compute_compressed_deltas(base, trained, top_k_ratio=0.1, residuals=residuals)
     assert "w" in residuals
     assert residuals["w"].abs().sum().item() > 0
+
+
+def test_load_checkpoint_and_compression_stats():
+    from swarm_tune import load_checkpoint
+    from swarm_tune.compress import compression_stats
+
+    base = {"w": torch.zeros(1000)}
+    compressed = {"w": compress_delta(torch.ones(1000), top_k_ratio=0.1)}
+    raw_b, comp_b, ratio = compression_stats(base, compressed)
+    assert raw_b == 4000
+    assert comp_b == 500
+    assert ratio == 8.0
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = save_merged_to_drive([{"w": torch.tensor([2.0, 4.0])}], drive_dir=tmp, filename="ckpt.pt")
+        loaded = load_checkpoint(out)
+        assert torch.allclose(loaded["w"], torch.tensor([2.0, 4.0]))
