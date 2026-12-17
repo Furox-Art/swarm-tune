@@ -1,0 +1,28 @@
+{
+  "name": "swarm-tune",
+  "version": "0.1.0",
+  "description": "CLI launcher for swarm-tune (Python): distributed multi-node model training over SSH tunnels with Top-K compression.",
+  "license": "MIT",
+  "bin": {
+    "swarm-tune": "bin/swarm-tune.js"
+  },
+  "files": [
+    "bin/"
+  ],
+  "engines": {
+    "node": ">=16"
+  },
+  "keywords": [
+    "swarm",
+    "distributed-training",
+    "top-k",
+    "ssh-tunnel",
+    "machine-learning",
+    "cli"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Furox-Art/swarm-tune.git"
+  },
+  "homepage": "https://github.com/Furox-Art/swarm-tune#readme"
+}

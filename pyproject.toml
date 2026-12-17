@@ -3,7 +3,7 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "swarm-tune"
+name = "swarm-tune-cli"
 version = "0.1.0"
 description = "Distributed multi-node model training over SSH tunnels with Top-K compression and Google Drive checkpoint merging."
 readme = "README.md"
