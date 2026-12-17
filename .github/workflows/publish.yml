@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Yayınlanacak sürüm (ör. 0.1.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      npm_exists: ${{ steps.check.outputs.npm_exists }}
+      pypi_exists: ${{ steps.check.outputs.pypi_exists }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        name: Sürümü belirle ve eşleşmeyi doğrula
+        shell: bash
+        env:
+          VER_INPUT: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -n "${VER_INPUT:-}" ]; then
+            VER="$VER_INPUT"
+          else
+            VER="${GITHUB_REF_NAME#v}"
+          fi
+          case "$VER" in
+            *[!0-9A-Za-z.+_-]*) echo "::error::Geçersiz sürüm: $VER"; exit 1 ;;
+          esac
+          PKG="$(node -p "require('./package.json').version")"
+          PYX="$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+          echo "sürüm: tag/ver=$VER package.json=$PKG pyproject=$PYX"
+          if [ "$VER" != "$PKG" ] || [ "$VER" != "$PYX" ]; then
+            echo "::error::Sürümler uyuşmuyor (tag=$VER package.json=$PKG pyproject=$PYX)"
+            exit 1
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+      - id: check
+        name: Kayıtlarda var mı (mükerrer yayın önleme)
+        shell: bash
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          NPM="$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/swarm-tune/$VER" || true)"
+          PYPI="$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/swarm-tune-cli/$VER/json" || true)"
+          echo "npm=$NPM pypi=$PYPI"
+          if [ "$NPM" = "200" ]; then echo "npm_exists=true" >> "$GITHUB_OUTPUT"; else echo "npm_exists=false" >> "$GITHUB_OUTPUT"; fi
+          if [ "$PYPI" = "200" ]; then echo "pypi_exists=true" >> "$GITHUB_OUTPUT"; else echo "pypi_exists=false" >> "$GITHUB_OUTPUT"; fi
+
+  publish-pypi:
+    needs: prepare
+    if: needs.prepare.outputs.pypi_exists != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - run: python -m build
+      - run: python -m twine check dist/*
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_TOKEN }}
+
+  publish-npm:
+    needs: prepare
+    if: needs.prepare.outputs.npm_exists != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          registry-url: https://registry.npmjs.org
+      - run: npm publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
